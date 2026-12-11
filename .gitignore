@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+dist/
+build/
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+client_secret*.json
+credentials*.json
+*token*.json
+*.pem
+*.key
+
+# Local databases & user data
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+*.bak
+*.sql
+*.dump
+data/*.db
+data/tokens/
+logs/
+
+# Streamlit local secrets
+.streamlit/secrets.toml
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

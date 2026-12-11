@@ -1,0 +1,56 @@
+[
+  {
+    "message_id": "mock-msg-001",
+    "thread_id": "mock-thread-001",
+    "sender": "Placement Cell <placements@college.edu>",
+    "subject": "Campus Recruitment Drive: Acme Cloud Systems - Software Engineer (2027 Batch)",
+    "received_at": "2026-12-08T09:30:00Z",
+    "body_text": "Dear Final Year Students,\n\nAcme Cloud Systems is visiting our campus for recruiting Software Engineer (Backend & Platform).\n\nPackage / CTC: 14.5 LPA (12 LPA fixed + 2.5 LPA performance bonus)\nEligibility: B.Tech CSE / IT / ECE with CGPA >= 7.5 and no active backlogs.\nRegistration Deadline: 2026-12-16 17:00 IST\nCampus Drive Date: 2026-12-20 09:30 IST\n\nJob Description:\nBuild scalable distributed microservices in Python and Go, design cloud-native APIs, and collaborate with SRE teams.\n\nSelection Rounds:\n1. Online Aptitude & Coding Assessment\n2. Technical Interview 1 (DSA & System Design)\n3. Technical Interview 2 (Projects & CS Fundamentals)\n4. HR Discussion\n\nRegister on the college placement portal before the deadline.\nRegards,\nTraining & Placement Cell",
+    "has_attachments": false
+  },
+  {
+    "message_id": "mock-msg-002",
+    "thread_id": "mock-thread-002",
+    "sender": "HOD CSE <hod.cse@college.edu>",
+    "subject": "Mandatory Notice: FinEdge Analytics Analyst Campus Drive",
+    "received_at": "2026-12-09T11:15:00Z",
+    "body_text": "Dear CSE Students,\n\nFinEdge Analytics is hiring for the role of Data & Risk Analyst.\nCTC: 10.0 LPA\nEligibility: CSE/IT students with 7.0+ CGPA, 10th & 12th >= 75%.\nLast Date to Apply: December 18, 2026 at 6:00 PM.\nDrive Schedule: December 22, 2026.\n\nRole Summary: Work on credit risk modeling, SQL data pipelines, and Python analytics dashboards.\n\nRounds:\n- Round 1: Quantitative Aptitude & SQL Test\n- Round 2: Case Study & Technical Interview\n- Round 3: Managerial & HR Round\n\nEnsure timely registration.\nDr. A. Rao, HOD CSE",
+    "has_attachments": false
+  },
+  {
+    "message_id": "mock-msg-003",
+    "thread_id": "mock-thread-001",
+    "sender": "Placement Cell <placements@college.edu>",
+    "subject": "UPDATE: Schedule Change for Acme Cloud Systems Drive",
+    "received_at": "2026-12-10T14:00:00Z",
+    "body_text": "Dear Students,\n\nPlease note a schedule update for the Acme Cloud Systems (Software Engineer) campus drive.\n- Registration Deadline has been extended to 2026-12-18 18:00 IST.\n- Campus Drive Date is rescheduled to 2026-12-23 10:00 IST due to semester exam overlap.\n\nAll other eligibility criteria and selection rounds remain unchanged.\nRegards,\nTraining & Placement Cell",
+    "has_attachments": false
+  },
+  {
+    "message_id": "mock-msg-004",
+    "thread_id": "mock-thread-004",
+    "sender": "Campus Hiring Team <campus@nexustech.io>",
+    "subject": "Invitation: NexusTech Early Careers Off-Campus Hiring Challenge 2027",
+    "received_at": "2026-12-10T16:45:00Z",
+    "body_text": "Hello,\n\nNexusTech is excited to invite 2027 graduating students to apply for our Associate Product Engineer role.\nCompensation: 12 LPA CTC.\nEligibility: B.E./B.Tech in CS/IT/Circuital branches, >= 65% throughout academics.\nApply by: 2026-12-24 23:59 IST.\nAssessment Date: 2026-12-28 11:00 IST.\n\nJob Description: Full-stack product engineering using React, Python, and cloud databases.\nSelection Process: 1. Coding Test, 2. Technical Panel, 3. Culture Fit HR Round.",
+    "has_attachments": false
+  },
+  {
+    "message_id": "mock-msg-005",
+    "thread_id": "mock-thread-005",
+    "sender": "CodeArena Weekly <newsletter@codearena.example.com>",
+    "subject": "50% Off Premium DSA Bootcamp + Weekend Coding Contest!",
+    "received_at": "2026-12-11T07:00:00Z",
+    "body_text": "Upgrade your coding skills this weekend! Join our Saturday evening competitive programming contest and get 50% off our annual subscription. No college placement affiliation.",
+    "has_attachments": false
+  },
+  {
+    "message_id": "mock-msg-006",
+    "thread_id": "mock-thread-006",
+    "sender": "Placement Cell <placements@college.edu>",
+    "subject": "Reminder: Acme Cloud Systems Software Engineer Drive",
+    "received_at": "2026-12-11T08:30:00Z",
+    "body_text": "Reminder for all eligible students: Acme Cloud Systems Software Engineer drive registration closes on 2026-12-18 18:00 IST and the drive will take place on 2026-12-23 10:00 IST. CTC 14.5 LPA.",
+    "has_attachments": false
+  }
+]
