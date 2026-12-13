@@ -22,6 +22,11 @@ def hash_oauth_state(state: str) -> str:
     return hashlib.sha256(state.encode("utf-8")).hexdigest()
 
 
+def hash_token(token: str) -> str:
+    """Return a SHA-256 hex digest of a sensitive registration/push token."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
 def sign_oauth_state(student_id: int, secret_key: str) -> str:
     """Create an HMAC-signed OAuth state token bound to student_id and timestamp."""
     if not secret_key or not secret_key.strip():
@@ -56,6 +61,43 @@ def verify_oauth_state(state: str, secret_key: str, max_age_seconds: int = 600) 
         raise CryptoError("Invalid OAuth state payload.") from exc
     if time.time() - issued_at > max_age_seconds:
         raise CryptoError("OAuth state expired. Please retry connecting Gmail.")
+    return student_id
+
+
+def sign_push_token(student_id: int, secret_key: str) -> str:
+    """Create a domain-separated HMAC token authorizing browser FCM registration."""
+    if not secret_key or not secret_key.strip():
+        raise CryptoError("TOKEN_ENCRYPTION_KEY is required to sign push registration tokens.")
+    nonce = secrets.token_urlsafe(16)
+    ts = str(int(time.time()))
+    payload = f"fcm_register:{student_id}:{ts}:{nonce}"
+    sig = hmac.new(
+        secret_key.strip().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    return f"{payload}:{sig}"
+
+
+def verify_push_token(token: str, secret_key: str, max_age_seconds: int = 600) -> int:
+    """Verify a signed push registration token and return the bound student_id."""
+    if not token or not secret_key or not secret_key.strip():
+        raise CryptoError("Missing push registration token or encryption key.")
+    parts = token.split(":")
+    if len(parts) != 5 or parts[0] != "fcm_register":
+        raise CryptoError("Malformed or wrong-purpose push registration token.")
+    purpose, student_id_str, ts_str, nonce, sig = parts
+    payload = f"{purpose}:{student_id_str}:{ts_str}:{nonce}"
+    expected_sig = hmac.new(
+        secret_key.strip().encode("utf-8"), payload.encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        raise CryptoError("Push registration token signature mismatch.")
+    try:
+        issued_at = int(ts_str)
+        student_id = int(student_id_str)
+    except ValueError as exc:
+        raise CryptoError("Invalid push registration token payload.") from exc
+    if time.time() - issued_at > max_age_seconds:
+        raise CryptoError("Push registration link expired. Open a fresh link from Notifications.")
     return student_id
 
 

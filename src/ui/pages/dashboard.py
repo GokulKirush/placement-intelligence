@@ -2,10 +2,12 @@
 
 import streamlit as st
 
-from src.core.config import get_settings
+from src.core.config import Settings, get_settings
 from src.db.repositories import IngestedEmailRepository, OAuthTokenRepository
 from src.db.session import session_scope
 from src.services.drive_service import DriveService
+from src.services.fcm_client import FirebaseAdminClient
+from src.services.notification_service import NotificationService
 from src.ui.state import (
     build_sync_orchestrator,
     days_until_label,
@@ -13,6 +15,40 @@ from src.ui.state import (
     get_current_student,
     get_session_factory,
 )
+
+
+def _flush_outbox_best_effort(factory, *, student_id: int, settings: Settings) -> str | None:
+    """Flush queued push notifications without letting FCM errors abort inbox sync."""
+    fcm_client = (
+        FirebaseAdminClient(settings.firebase_service_account_path)
+        if settings.is_firebase_admin_configured
+        else None
+    )
+    try:
+        with session_scope(factory) as session:
+            outbox_res = NotificationService.flush_pending_outbox(
+                session,
+                student_id=student_id,
+                fcm_client=fcm_client,
+                encryption_key=settings.token_encryption_key,
+                app_public_url=settings.app_public_url,
+                include_retryable=False,
+            )
+    except Exception as exc:  # noqa: BLE001 - isolate push dispatch errors from sync result
+        return f"Push outbox error: {exc}"
+
+    if outbox_res.sent_logs > 0 or outbox_res.partial_logs > 0:
+        return (
+            f"Push alerts sent: {outbox_res.sent_logs}"
+            + (f", partial: {outbox_res.partial_logs}" if outbox_res.partial_logs else "")
+        )
+    if outbox_res.pending_unconfigured > 0:
+        return (
+            f"Push alerts queued in outbox ({outbox_res.pending_unconfigured} pending Firebase setup)."
+        )
+    if outbox_res.failed_logs > 0:
+        return f"Push alerts failed ({outbox_res.failed_logs}); retryable in Notifications."
+    return None
 
 
 def render() -> None:
@@ -38,6 +74,15 @@ def render() -> None:
     factory = get_session_factory()
 
     with session_scope(factory) as session:
+        if settings.is_firebase_admin_configured:
+            NotificationService.flush_pending_outbox(
+                session,
+                student_id=student.id,
+                fcm_client=FirebaseAdminClient(settings.firebase_service_account_path),
+                encryption_key=settings.token_encryption_key,
+                app_public_url=settings.app_public_url,
+                include_retryable=False,
+            )
         oauth_record = OAuthTokenRepository.get_for_student(session, student.id, "google")
         drives = DriveService.list_dashboard_drives(session, student_id=student.id)
         review_queue = DriveService.list_review_queue(session, student_id=student.id)
@@ -94,6 +139,9 @@ def render() -> None:
                         f"Sync failed ({mode_note}): " + "; ".join(summary.errors)
                     )
                 else:
+                    push_note = _flush_outbox_best_effort(
+                        factory, student_id=student.id, settings=settings
+                    )
                     st.session_state["dash_sync_success"] = (
                         f"Sync complete ({mode_note}): fetched {summary.fetched_count}, "
                         f"trusted {summary.trusted_sender_count}, "
@@ -103,6 +151,7 @@ def render() -> None:
                         f"deferred {summary.deferred_pending}, "
                         f"new drives {summary.drives_created}, "
                         f"updated {summary.drives_updated}."
+                        + (f" {push_note}" if push_note else "")
                     )
                     if summary.errors:
                         st.session_state["dash_sync_warning"] = (
@@ -156,10 +205,14 @@ def render() -> None:
                             email_ids=selected_ids,
                             batch_size=settings.email_sync_batch_size,
                         )
+                    push_note = _flush_outbox_best_effort(
+                        factory, student_id=student.id, settings=settings
+                    )
                     st.session_state["dash_sync_success"] = (
                         f"Manual retry complete ({mode_note}): retried {summary.retried_count}, "
                         f"recovered {summary.retried_succeeded}, "
                         f"new drives {summary.drives_created}, updated {summary.drives_updated}."
+                        + (f" {push_note}" if push_note else "")
                     )
                     if summary.errors:
                         st.session_state["dash_sync_warning"] = (

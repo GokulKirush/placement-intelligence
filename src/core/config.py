@@ -4,8 +4,9 @@ import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from pydantic import Field
+from pydantic import Field, field_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
 
@@ -71,10 +72,57 @@ class Settings(BaseSettings):
     email_sync_max_results: int = Field(default=50, ge=1, le=200)
     email_sync_batch_size: int = Field(default=5, ge=1, le=50)
 
+    # Firebase Cloud Messaging (Phase 2)
+    firebase_service_account_path: str = Field(default="")
+    firebase_api_key: str = Field(default="")
+    firebase_auth_domain: str = Field(default="")
+    firebase_project_id: str = Field(default="")
+    firebase_storage_bucket: str = Field(default="")
+    firebase_messaging_sender_id: str = Field(default="")
+    firebase_app_id: str = Field(default="")
+    firebase_vapid_key: str = Field(default="")
+    app_public_url: str = Field(default="http://localhost:8501")
+    fcm_push_app_url: str = Field(default="http://localhost:8502")
+
+    # Google Calendar / Timezone (Phase 2 Milestone 2.6)
+    default_timezone: str = Field(default="Asia/Kolkata")
+
+    @field_validator("default_timezone")
+    @classmethod
+    def _validate_iana_timezone(cls, v: str) -> str:
+        clean = (v or "").strip()
+        if not clean:
+            raise ValueError("DEFAULT_TIMEZONE cannot be empty.")
+        try:
+            ZoneInfo(clean)
+        except ZoneInfoNotFoundError as exc:
+            raise ValueError(f"Invalid IANA timezone: {clean}") from exc
+        return clean
+
     @property
     def is_gmail_configured(self) -> bool:
         """Return True when Google OAuth client credentials are present."""
         return bool(self.google_client_id.strip() and self.google_client_secret.strip())
+
+    @property
+    def is_firebase_admin_configured(self) -> bool:
+        """Return True when a Firebase Admin service account JSON path is set."""
+        path_str = self.firebase_service_account_path.strip()
+        return bool(path_str and Path(path_str).is_file())
+
+    @property
+    def is_firebase_web_configured(self) -> bool:
+        """Return True when Firebase Web SDK and VAPID keys are configured."""
+        return all(
+            bool(v.strip())
+            for v in (
+                self.firebase_api_key,
+                self.firebase_project_id,
+                self.firebase_messaging_sender_id,
+                self.firebase_app_id,
+                self.firebase_vapid_key,
+            )
+        )
 
     @property
     def is_gemini_configured(self) -> bool:

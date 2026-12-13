@@ -5,7 +5,18 @@ import streamlit as st
 from src.core.config import get_settings
 from src.db.session import session_scope
 from src.services.auth_service import AuthError, AuthService
-from src.ui.pages import dashboard, drive_tracker, history, review_queue
+from src.ui.pages import (
+    calendar_integration,
+    dashboard,
+    drive_tracker,
+    history,
+    notifications,
+    performance,
+    preparation_progress,
+    recommendations,
+    review_queue,
+    study_plan,
+)
 from src.ui.pages import settings as settings_page
 from src.ui.state import (
     get_current_student,
@@ -106,6 +117,22 @@ def main() -> None:
             st.Page(review_queue.render, title="Review & Edit Drives", url_path="review"),
             st.Page(drive_tracker.render, title="Drive & Round Tracker", url_path="tracker"),
             st.Page(history.render, title="Placement History", url_path="history"),
+            st.Page(performance.render, title="My Performance", url_path="performance"),
+            st.Page(
+                recommendations.render, title="AI Recommendations", url_path="recommendations"
+            ),
+            st.Page(study_plan.render, title="My Study Plan", url_path="study-plan"),
+            st.Page(
+                preparation_progress.render,
+                title="Preparation Progress",
+                url_path="progress",
+            ),
+            st.Page(notifications.render, title="Notifications", url_path="notifications"),
+            st.Page(
+                calendar_integration.render,
+                title="Calendar Integration",
+                url_path="calendar",
+            ),
             st.Page(settings_page.render, title="Settings & Gmail", url_path="settings"),
         ]
     )

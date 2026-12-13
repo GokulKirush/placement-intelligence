@@ -379,7 +379,9 @@ class SyncOrchestrator:
             email_record.last_error = None
             email_record.processed_at = utc_now()
 
-            _, action = DedupService.upsert_drive_from_extraction(
+            from src.services.notification_service import NotificationService
+
+            drive, action, change_log = DedupService.upsert_drive_with_change_info(
                 session,
                 student_id=student_id,
                 email_record=email_record,
@@ -387,8 +389,22 @@ class SyncOrchestrator:
             )
             if action == "created":
                 summary.drives_created += 1
+                _, created_outbox = NotificationService.enqueue_new_drive(
+                    session, student_id=student_id, drive=drive
+                )
+                if created_outbox:
+                    summary.outbox_queued_count += 1
             else:
                 summary.drives_updated += 1
+                if change_log is not None and change_log.change_type == "schedule_update":
+                    _, created_outbox = NotificationService.enqueue_schedule_update(
+                        session,
+                        student_id=student_id,
+                        drive=drive,
+                        change_log=change_log,
+                    )
+                    if created_outbox:
+                        summary.outbox_queued_count += 1
             return "ok"
         except QuotaExhaustedError as exc:
             sanitized = sanitize_error_message(exc)

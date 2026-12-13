@@ -40,4 +40,5 @@ class SyncSummaryDTO(BaseModel):
     classified_ignored: int = 0
     drives_created: int = 0
     drives_updated: int = 0
+    outbox_queued_count: int = 0
     errors: list[str] = Field(default_factory=list)

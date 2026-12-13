@@ -6,15 +6,21 @@ import streamlit as st
 from sqlalchemy.orm import Session, sessionmaker
 
 from src.core.config import Settings, get_settings
-from src.core.crypto import CryptoError, TokenCipher, verify_oauth_state
+from src.core.crypto import CryptoError, TokenCipher, hash_oauth_state, verify_oauth_state
+from src.db.repositories import OAuthPendingFlowRepository
 from src.db.session import build_engine, create_session_factory, init_db, session_scope
-from src.services.auth_service import AuthenticatedStudent, AuthService
+from src.services.auth_service import AuthenticatedStudent
 from src.services.email_provider import EmailProviderError
 from src.services.gemini_service import (
     GeminiPlacementService,
     OfflineRuleExtractor,
 )
 from src.services.gmail_provider import GmailProvider, complete_oauth_callback
+from src.services.google_calendar_client import (
+    CALENDAR_PROVIDER,
+    CalendarAuthError,
+    complete_calendar_oauth_callback,
+)
 from src.services.mock_provider import MockEmailProvider
 from src.services.sync_orchestrator import PlacementExtractorProtocol, SyncOrchestrator
 
@@ -93,35 +99,123 @@ def build_sync_orchestrator(
     return SyncOrchestrator(provider=provider, extractor=extractor), mode_note
 
 
-def handle_oauth_callback_if_present(factory: sessionmaker[Session]) -> None:
-    """Complete Google OAuth callback when redirected back with code and state."""
-    params = st.query_params
-    code = params.get("code")
-    state = params.get("state")
-    if not code or not state:
-        return
+def resolve_and_complete_oauth_callback(
+    factory: sessionmaker[Session],
+    *,
+    code: str,
+    state: str,
+    current_student_id: int | None,
+    settings: Settings | None = None,
+) -> tuple[str, str]:
+    """Validate OAuth state, ownership, and atomic server-side provider before dispatch.
 
-    settings = get_settings()
-    try:
-        student_id = verify_oauth_state(state, settings.token_encryption_key)
-        cipher = TokenCipher(settings.token_encryption_key)
+    Never trusts URL query parameters to select provider and never logs in a user from
+    an unauthenticated redirect URL. Returns `(status, message)` where status is
+    `'completed'` or `'needs_login'`.
+    """
+    cfg = settings or get_settings()
+    state_student_id = verify_oauth_state(state, cfg.token_encryption_key)
+    state_digest = hash_oauth_state(state)
+
+    if current_student_id is None:
         with session_scope(factory) as session:
+            pending = OAuthPendingFlowRepository.get_by_state_hash_any_provider(
+                session, student_id=state_student_id, state_hash=state_digest
+            )
+            if not pending or pending.consumed_at is not None:
+                raise EmailProviderError(
+                    "OAuth session is missing, expired, or already used. Please sign in and retry."
+                )
+            exp = pending.expires_at
+            if exp.tzinfo is None:
+                exp = exp.replace(tzinfo=UTC)
+            if exp < datetime.now(UTC):
+                raise EmailProviderError("OAuth session expired. Please sign in and retry.")
+        return (
+            "needs_login",
+            "Session expired during Google sign-in — please log in to finish connecting.",
+        )
+
+    if current_student_id != state_student_id:
+        raise EmailProviderError(
+            "OAuth callback rejected: authorization belongs to a different student account."
+        )
+
+    cipher = TokenCipher(cfg.token_encryption_key)
+    with session_scope(factory) as session:
+        pending = OAuthPendingFlowRepository.get_by_state_hash_any_provider(
+            session, student_id=current_student_id, state_hash=state_digest
+        )
+        if not pending:
+            raise EmailProviderError(
+                "OAuth PKCE session not found or does not match the authenticated student."
+            )
+        provider = pending.provider
+        if provider == "google":
             connected_email = complete_oauth_callback(
                 session,
-                student_id=student_id,
+                student_id=current_student_id,
                 code=code,
                 state=state,
                 expected_state=state,
-                settings=settings,
+                settings=cfg,
                 cipher=cipher,
             )
-            profile = AuthService.get_profile(session, student_id)
-        if profile:
-            set_current_student(profile)
+            label = f"Connected Gmail account: {connected_email}"
+        elif provider == CALENDAR_PROVIDER:
+            connected_email = complete_calendar_oauth_callback(
+                session,
+                student_id=current_student_id,
+                code=code,
+                state=state,
+                expected_state=state,
+                settings=cfg,
+                cipher=cipher,
+            )
+            label = f"Connected Google Calendar account: {connected_email}"
+        else:
+            raise EmailProviderError(f"Unsupported OAuth provider: {provider}")
+
+    return "completed", label
+
+
+def handle_oauth_callback_if_present(factory: sessionmaker[Session]) -> None:
+    """Complete Google OAuth callback when redirected back or after pending re-login."""
+    params = st.query_params
+    code = params.get("code")
+    state = params.get("state")
+
+    current_student = get_current_student()
+    if (not code or not state) and current_student is not None:
+        held = st.session_state.pop("pending_oauth_callback", None)
+        if isinstance(held, dict):
+            code = held.get("code")
+            state = held.get("state")
+
+    if not code or not state:
+        return
+
+    try:
+        status, msg = resolve_and_complete_oauth_callback(
+            factory,
+            code=code,
+            state=state,
+            current_student_id=current_student.id if current_student else None,
+        )
+        if status == "needs_login":
+            st.session_state["pending_oauth_callback"] = {"code": code, "state": state}
+            st.query_params.clear()
+            st.info(msg)
+            return
+
         st.session_state.pop("gmail_oauth_pending", None)
+        st.session_state.pop("calendar_oauth_pending", None)
+        st.session_state.pop("pending_oauth_callback", None)
         st.query_params.clear()
-        st.success(f"Connected Gmail account: {connected_email}")
-    except (CryptoError, EmailProviderError) as exc:
+        st.success(msg)
+    except (CryptoError, EmailProviderError, CalendarAuthError) as exc:
         st.session_state.pop("gmail_oauth_pending", None)
+        st.session_state.pop("calendar_oauth_pending", None)
+        st.session_state.pop("pending_oauth_callback", None)
         st.query_params.clear()
-        st.error(f"Gmail OAuth connection failed: {exc}")
+        st.error(f"Google OAuth connection failed: {exc}")

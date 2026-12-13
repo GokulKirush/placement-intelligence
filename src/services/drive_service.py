@@ -23,6 +23,16 @@ class DriveServiceError(Exception):
     """Raised when a drive or round operation is invalid or unauthorized."""
 
 
+def _require_aware_dt(value: datetime | None, field_label: str) -> datetime | None:
+    if value is None:
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise DriveServiceError(
+            f"{field_label} must include explicit timezone information (naive datetime rejected)."
+        )
+    return value.astimezone(UTC)
+
+
 def _normalize_dt(value: Any) -> Any:
     if isinstance(value, datetime):
         if value.tzinfo is None:
@@ -77,6 +87,10 @@ class DriveService:
         eligibility_criteria: str | None = None,
         drive_date: datetime | None = None,
         registration_deadline: datetime | None = None,
+        drive_date_is_date_only: bool = False,
+        deadline_is_date_only: bool = False,
+        confirm_legacy_drive_date: bool = False,
+        confirm_legacy_deadline: bool = False,
         job_description: str | None = None,
         student_notes: str | None = None,
         review_status: str = "verified",
@@ -85,20 +99,114 @@ class DriveService:
             raise DriveServiceError(f"Invalid review status: {review_status}")
         if not company_name.strip() or not job_role.strip():
             raise DriveServiceError("Company name and job role are required.")
-
         drive = DriveService.get_drive(session, student_id=student_id, drive_id=drive_id)
+
+        def _resolve_update_dt(
+            incoming: datetime | None,
+            *,
+            existing_val: datetime | None,
+            existing_kind: str,
+            existing_offset: int | None,
+            is_date_only: bool,
+            confirm_legacy: bool,
+            label: str,
+        ) -> tuple[datetime | None, str, int | None, bool]:
+            """Resolve date/time update and return `(value, kind, offset, preserved_legacy)`."""
+            if existing_kind == "legacy_ambiguous":
+                if not confirm_legacy:
+                    # Preserve unchanged raw legacy timestamp when confirmation is absent.
+                    if (
+                        existing_val is not None
+                        and incoming is not None
+                        and (incoming.tzinfo is None or incoming.utcoffset() is None)
+                        and incoming == existing_val
+                        and not is_date_only
+                    ):
+                        return existing_val, "legacy_ambiguous", None, True
+                    raise DriveServiceError(
+                        f"{label} has an unconfirmed legacy timestamp (legacy_ambiguous). "
+                        "Explicitly confirm its timezone or date-only interpretation before "
+                        "modifying or converting it."
+                    )
+
+                if incoming is None:
+                    return None, "unset", None, False
+                if incoming.tzinfo is None or incoming.utcoffset() is None:
+                    raise DriveServiceError(
+                        f"{label} must include explicit timezone information when confirming "
+                        "a legacy timestamp."
+                    )
+                norm = incoming.astimezone(UTC)
+                return (
+                    norm,
+                    ("date_only" if is_date_only else "timed_utc"),
+                    (None if is_date_only else 0),
+                    False,
+                )
+
+            if incoming is None:
+                return None, "unset", None, False
+            if incoming.tzinfo is not None and incoming.utcoffset() is not None:
+                norm = incoming.astimezone(UTC)
+                return (
+                    norm,
+                    ("date_only" if is_date_only else "timed_utc"),
+                    (None if is_date_only else 0),
+                    False,
+                )
+            # Only allow an unchanged naive datetime returned from SQLite when existing
+            # provenance is explicitly verified; never silently promote naive inputs.
+            if existing_val is not None and incoming == existing_val:
+                if existing_kind == "timed_utc":
+                    return (
+                        existing_val.replace(tzinfo=UTC),
+                        ("date_only" if is_date_only else "timed_utc"),
+                        (None if is_date_only else 0),
+                        False,
+                    )
+                if existing_kind == "date_only":
+                    return existing_val.replace(tzinfo=UTC), "date_only", None, False
+                if existing_kind == "timed_offset" and existing_offset is not None:
+                    return existing_val, "timed_offset", existing_offset, False
+            raise DriveServiceError(
+                f"{label} must include explicit timezone information (naive datetime rejected)."
+            )
+
+        norm_drv, new_drv_kind, new_drv_off, preserved_legacy_drv = _resolve_update_dt(
+            drive_date,
+            existing_val=drive.drive_date,
+            existing_kind=drive.drive_date_kind,
+            existing_offset=drive.drive_date_offset_minutes,
+            is_date_only=drive_date_is_date_only,
+            confirm_legacy=confirm_legacy_drive_date,
+            label="Drive date",
+        )
+        norm_dl, new_dl_kind, new_dl_off, preserved_legacy_dl = _resolve_update_dt(
+            registration_deadline,
+            existing_val=drive.registration_deadline,
+            existing_kind=drive.deadline_kind,
+            existing_offset=drive.deadline_offset_minutes,
+            is_date_only=deadline_is_date_only,
+            confirm_legacy=confirm_legacy_deadline,
+            label="Registration deadline",
+        )
+
+        old_drv_kind = drive.drive_date_kind
+        old_dl_kind = drive.deadline_kind
 
         updates: dict[str, Any] = {
             "company_name": company_name.strip(),
             "job_role": job_role.strip(),
             "package_details": package_details.strip() if package_details else None,
             "eligibility_criteria": eligibility_criteria.strip() if eligibility_criteria else None,
-            "drive_date": drive_date,
-            "registration_deadline": registration_deadline,
             "job_description": job_description.strip() if job_description else None,
             "student_notes": student_notes.strip() if student_notes else None,
             "review_status": review_status,
         }
+        if not preserved_legacy_drv:
+            updates["drive_date"] = norm_drv
+        if not preserved_legacy_dl:
+            updates["registration_deadline"] = norm_dl
 
         diffs: dict[str, Any] = {}
         for field, new_val in updates.items():
@@ -111,6 +219,20 @@ class DriveService:
                     "new": norm_new.isoformat() if isinstance(norm_new, datetime) else norm_new,
                 }
                 setattr(drive, field, norm_new)
+
+        if old_drv_kind != new_drv_kind:
+            diffs.setdefault(
+                "drive_date_kind", {"old": old_drv_kind, "new": new_drv_kind}
+            )
+        if old_dl_kind != new_dl_kind:
+            diffs.setdefault(
+                "deadline_kind", {"old": old_dl_kind, "new": new_dl_kind}
+            )
+
+        drive.drive_date_kind = new_drv_kind
+        drive.drive_date_offset_minutes = new_drv_off
+        drive.deadline_kind = new_dl_kind
+        drive.deadline_offset_minutes = new_dl_off
 
         drive.normalized_company = normalize_identifier(drive.company_name)
         drive.normalized_role = normalize_identifier(drive.job_role)
@@ -151,13 +273,20 @@ class DriveService:
             if round_type not in ROUND_TYPES:
                 raise DriveServiceError(f"Invalid round type: {round_type}")
 
+            sched_at = _require_aware_dt(spec.get("scheduled_at"), f"Round #{idx} scheduled_at")
+            sched_kind = "timed_utc" if sched_at else "unset"
+            sched_off = 0 if sched_at else None
+
             round_id = spec.get("id")
             if round_id and round_id in existing_by_id:
                 r = existing_by_id[round_id]
                 r.round_order = idx
                 r.round_name = round_name
                 r.round_type = round_type
-                r.scheduled_at = spec.get("scheduled_at")
+                if "scheduled_at" in spec:
+                    r.scheduled_at = sched_at
+                    r.scheduled_at_kind = sched_kind
+                    r.scheduled_at_offset_minutes = sched_off
                 kept_ids.add(round_id)
             else:
                 new_round = DriveRound(
@@ -166,7 +295,9 @@ class DriveService:
                     round_order=idx,
                     round_name=round_name,
                     round_type=round_type,
-                    scheduled_at=spec.get("scheduled_at"),
+                    scheduled_at=sched_at,
+                    scheduled_at_kind=sched_kind,
+                    scheduled_at_offset_minutes=sched_off,
                     result_status="pending",
                 )
                 session.add(new_round)
@@ -256,10 +387,14 @@ class DriveService:
         eligibility_criteria: str | None = None,
         drive_date: datetime | None = None,
         registration_deadline: datetime | None = None,
+        drive_date_is_date_only: bool = False,
+        deadline_is_date_only: bool = False,
         job_description: str | None = None,
     ) -> PlacementDrive:
         if not company_name.strip() or not job_role.strip():
             raise DriveServiceError("Company name and job role are required.")
+        norm_drv = _require_aware_dt(drive_date, "Drive date")
+        norm_dl = _require_aware_dt(registration_deadline, "Registration deadline")
 
         drive = PlacementDrive(
             student_id=student_id,
@@ -270,8 +405,20 @@ class DriveService:
             normalized_role=normalize_identifier(job_role),
             package_details=package_details.strip() if package_details else None,
             eligibility_criteria=eligibility_criteria.strip() if eligibility_criteria else None,
-            drive_date=drive_date,
-            registration_deadline=registration_deadline,
+            drive_date=norm_drv,
+            drive_date_kind=(
+                ("date_only" if drive_date_is_date_only else "timed_utc") if norm_drv else "unset"
+            ),
+            drive_date_offset_minutes=(
+                None if not norm_drv or drive_date_is_date_only else 0
+            ),
+            registration_deadline=norm_dl,
+            deadline_kind=(
+                ("date_only" if deadline_is_date_only else "timed_utc") if norm_dl else "unset"
+            ),
+            deadline_offset_minutes=(
+                None if not norm_dl or deadline_is_date_only else 0
+            ),
             job_description=job_description.strip() if job_description else None,
             extraction_confidence=1.0,
             review_status="verified",

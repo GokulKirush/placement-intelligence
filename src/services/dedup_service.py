@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy.orm import Session
 
-from src.db.models import DriveRound, IngestedEmail, PlacementDrive
+from src.db.models import DriveChangeLog, DriveRound, IngestedEmail, PlacementDrive
 from src.db.repositories import PlacementDriveRepository
 from src.schemas.extraction import ExtractedPlacementDrive
 
@@ -106,6 +106,23 @@ class DedupService:
 
         Returns `(drive, action)` where action is `'created'` or `'updated'`.
         """
+        drive, action, _ = DedupService.upsert_drive_with_change_info(
+            session,
+            student_id=student_id,
+            email_record=email_record,
+            extracted=extracted,
+        )
+        return drive, action
+
+    @staticmethod
+    def upsert_drive_with_change_info(
+        session: Session,
+        *,
+        student_id: int,
+        email_record: IngestedEmail,
+        extracted: ExtractedPlacementDrive,
+    ) -> tuple[PlacementDrive, str, DriveChangeLog | None]:
+        """Create or merge a drive and also return any created DriveChangeLog."""
         existing_drives = PlacementDriveRepository.list_active_for_dedup(session, student_id)
         match = DedupService.find_matching_drive(
             existing_drives,
@@ -124,7 +141,27 @@ class DedupService:
                 package_details=extracted.package_details,
                 eligibility_criteria=extracted.eligibility_criteria,
                 drive_date=extracted.drive_date,
+                drive_date_kind=(
+                    ("date_only" if extracted.drive_date_is_date_only else "timed_utc")
+                    if extracted.drive_date
+                    else "unset"
+                ),
+                drive_date_offset_minutes=(
+                    None
+                    if not extracted.drive_date or extracted.drive_date_is_date_only
+                    else 0
+                ),
                 registration_deadline=extracted.registration_deadline,
+                deadline_kind=(
+                    ("date_only" if extracted.deadline_is_date_only else "timed_utc")
+                    if extracted.registration_deadline
+                    else "unset"
+                ),
+                deadline_offset_minutes=(
+                    None
+                    if not extracted.registration_deadline or extracted.deadline_is_date_only
+                    else 0
+                ),
                 job_description=extracted.job_description,
                 extraction_confidence=extracted.confidence,
                 review_status="needs_review",
@@ -141,11 +178,13 @@ class DedupService:
                         round_name=r.round_name,
                         round_type=r.round_type,
                         scheduled_at=r.scheduled_at,
+                        scheduled_at_kind="timed_utc" if r.scheduled_at else "unset",
+                        scheduled_at_offset_minutes=0 if r.scheduled_at else None,
                         result_status="pending",
                     )
                 )
             session.flush()
-            return drive, "created"
+            return drive, "created", None
 
         # Merge / detect schedule or detail changes on existing drive
         diffs: dict[str, Any] = {}
@@ -157,6 +196,12 @@ class DedupService:
                 "new": _format_dt(extracted.drive_date),
             }
             match.drive_date = extracted.drive_date
+            match.drive_date_kind = (
+                "date_only" if extracted.drive_date_is_date_only else "timed_utc"
+            )
+            match.drive_date_offset_minutes = (
+                None if extracted.drive_date_is_date_only else 0
+            )
             schedule_changed = True
 
         if extracted.registration_deadline and _dates_differ(
@@ -167,6 +212,12 @@ class DedupService:
                 "new": _format_dt(extracted.registration_deadline),
             }
             match.registration_deadline = extracted.registration_deadline
+            match.deadline_kind = (
+                "date_only" if extracted.deadline_is_date_only else "timed_utc"
+            )
+            match.deadline_offset_minutes = (
+                None if extracted.deadline_is_date_only else 0
+            )
             schedule_changed = True
 
         for attr in ("package_details", "eligibility_criteria", "job_description"):
@@ -186,6 +237,8 @@ class DedupService:
                         round_name=r.round_name,
                         round_type=r.round_type,
                         scheduled_at=r.scheduled_at,
+                        scheduled_at_kind="timed_utc" if r.scheduled_at else "unset",
+                        scheduled_at_offset_minutes=0 if r.scheduled_at else None,
                         result_status="pending",
                     )
                 )
@@ -198,7 +251,7 @@ class DedupService:
         if not diffs:
             diffs = {"notice": {"old": None, "new": f"Duplicate email merged ({email_record.subject})"}}
 
-        PlacementDriveRepository.add_change_log(
+        change_log = PlacementDriveRepository.add_change_log(
             session,
             drive_id=match.id,
             student_id=student_id,
@@ -208,4 +261,4 @@ class DedupService:
             is_acknowledged=not schedule_changed,
         )
         session.flush()
-        return match, "updated"
+        return match, "updated", change_log

@@ -123,25 +123,26 @@ def complete_oauth_callback(
     settings: Settings,
     cipher: TokenCipher,
 ) -> str:
-    """Validate state + single-use PKCE verifier, exchange code for tokens, and persist."""
+    """Validate state + atomically claim single-use PKCE verifier, then exchange code for tokens."""
     if not code or not code.strip():
         raise EmailProviderError("Missing OAuth authorization code.")
     if not state or not expected_state or state != expected_state:
         raise EmailProviderError("Invalid OAuth state parameter (possible CSRF mismatch).")
 
-    pending = OAuthPendingFlowRepository.get_by_state_hash_for_student(
+    pending, claim_status = OAuthPendingFlowRepository.claim_for_student(
         session,
         student_id=student_id,
         state_hash=hash_oauth_state(state),
-        provider="google",
+        expected_provider="google",
+        commit_claim=True,
     )
-    if not pending:
-        raise EmailProviderError(
-            "OAuth PKCE session not found or does not match the authenticated student."
-        )
-    if pending.consumed_at is not None:
+    if claim_status == "already_consumed":
         raise EmailProviderError(
             "OAuth state has already been used (replay attempt rejected)."
+        )
+    if claim_status == "missing" or not pending:
+        raise EmailProviderError(
+            "OAuth PKCE session not found or does not match the authenticated student."
         )
     expires_at = pending.expires_at
     if expires_at.tzinfo is None:
@@ -183,7 +184,6 @@ def complete_oauth_callback(
         token_expiry=expiry,
         scopes=" ".join(creds.scopes or GMAIL_SCOPES),
     )
-    pending.consumed_at = utc_now()
     session.flush()
     return connected_email or "connected"
 

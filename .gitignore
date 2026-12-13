@@ -22,6 +22,8 @@ env/
 client_secret*.json
 credentials*.json
 *token*.json
+*firebase*adminsdk*.json
+*serviceAccount*.json
 *.pem
 *.key
 

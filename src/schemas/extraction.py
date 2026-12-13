@@ -34,7 +34,9 @@ class ExtractedPlacementDrive(BaseModel):
     package_details: str | None = Field(default=None, max_length=200)
     eligibility_criteria: str | None = None
     drive_date: datetime | None = None
+    drive_date_is_date_only: bool = False
     registration_deadline: datetime | None = None
+    deadline_is_date_only: bool = False
     job_description: str | None = None
     selection_rounds: list[ExtractedRound] = Field(default_factory=list)
     is_schedule_update: bool = Field(

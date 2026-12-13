@@ -115,6 +115,11 @@ class GeminiPlacementService:
         self._clock = clock_fn
         self._last_request_at: float | None = None
 
+    @property
+    def model_name(self) -> str:
+        """Return configured Gemini model identifier."""
+        return self._model
+
     def classify_email(self, email: EmailMessageDTO) -> EmailClassificationResult:
         """Determine whether an email from a non-trusted sender is a placement announcement."""
         prompt = (
@@ -127,7 +132,7 @@ class GeminiPlacementService:
             f"Received At (UTC): {email.received_at.isoformat()}\n"
             f"Body:\n{email.body_text[:6000]}"
         )
-        return self._generate_structured(prompt, EmailClassificationResult)
+        return self.generate_structured(prompt, EmailClassificationResult)
 
     def extract_drive(self, email: EmailMessageDTO) -> ExtractedPlacementDrive:
         """Extract structured placement drive fields and selection rounds from an email."""
@@ -137,6 +142,8 @@ class GeminiPlacementService:
             "- Resolve any relative dates against the email's Received At (UTC) timestamp.\n"
             "- Use ISO 8601 UTC datetimes for drive_date, registration_deadline, and round "
             "scheduled_at when dates are present; otherwise null.\n"
+            "- Set drive_date_is_date_only=true or deadline_is_date_only=true if the email gives "
+            "only a calendar date without an explicit clock time.\n"
             "- Do not invent package or eligibility details not stated in the email.\n"
             "- Infer round_type from each round name: aptitude, coding, technical, hr, gd, other.\n"
             "- Set is_schedule_update=true if the email modifies dates/deadlines of a previous notice.\n\n"
@@ -145,7 +152,7 @@ class GeminiPlacementService:
             f"Received At (UTC): {email.received_at.isoformat()}\n"
             f"Body:\n{email.body_text[:10000]}"
         )
-        return self._generate_structured(prompt, ExtractedPlacementDrive)
+        return self.generate_structured(prompt, ExtractedPlacementDrive)
 
     def _respect_request_delay(self) -> None:
         if self._request_delay_seconds <= 0 or self._last_request_at is None:
@@ -154,6 +161,10 @@ class GeminiPlacementService:
         remaining = self._request_delay_seconds - elapsed
         if remaining > 0:
             self._sleep(remaining)
+
+    def generate_structured(self, prompt: str, schema_cls: type[T]) -> T:
+        """Send a prompt to Gemini and validate the JSON response against schema_cls."""
+        return self._generate_structured(prompt, schema_cls)
 
     def _generate_structured(self, prompt: str, schema_cls: type[T]) -> T:
         last_error: Exception | None = None

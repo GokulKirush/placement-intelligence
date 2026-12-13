@@ -247,17 +247,28 @@ def test_oauth_callback_rejects_missing_corrupt_expired_or_wrong_student_verifie
             cipher=token_cipher,
         )
 
-    # 4. Expired pending PKCE transaction fails safely
-    pending.encrypted_code_verifier = token_cipher.encrypt("valid-verifier")
-    pending.expires_at = datetime.now(UTC) - timedelta(minutes=1)
+    # 4. Expired pending PKCE transaction fails safely (uses fresh unclaimed flow)
+    expired_url = start_oauth_authorization(
+        db_session,
+        student_id=s1.id,
+        settings=settings,
+        cipher=token_cipher,
+        state_secret_key=encryption_key,
+    )
+    expired_state = parse_qs(urlparse(expired_url).query)["state"][0]
+    expired_pending = OAuthPendingFlowRepository.get_by_state_hash_for_student(
+        db_session, student_id=s1.id, state_hash=hash_oauth_state(expired_state)
+    )
+    assert expired_pending is not None
+    expired_pending.expires_at = datetime.now(UTC) - timedelta(minutes=1)
     db_session.flush()
     with pytest.raises(EmailProviderError, match="expired"):
         complete_oauth_callback(
             db_session,
             student_id=s1.id,
             code="auth-code",
-            state=state,
-            expected_state=state,
+            state=expired_state,
+            expected_state=expired_state,
             settings=settings,
             cipher=token_cipher,
         )

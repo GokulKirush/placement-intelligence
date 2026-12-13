@@ -165,3 +165,116 @@ def test_detached_drive_relationships_accessible_after_session_closes(
     assert len(detached_history) == 1
     assert detached_history[0].source_email is not None
     _ = list(detached_history[0].rounds)
+
+
+def test_legacy_ambiguous_drive_update_requires_explicit_confirmation(
+    db_session: Session,
+) -> None:
+    """Service layer never silently converts legacy_ambiguous timestamps into timed_utc."""
+    from sqlalchemy import text
+
+    student = AuthService.register_student(
+        db_session,
+        email="legacy@college.edu",
+        full_name="Legacy Student",
+        password="Password123",
+    )
+    drive = DriveService.create_manual_drive(
+        db_session,
+        student_id=student.id,
+        company_name="LegacyCorp",
+        job_role="Backend Engineer",
+        drive_date=datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+        registration_deadline=datetime(2026, 12, 10, 18, 0, tzinfo=UTC),
+    )
+    verified_drive = DriveService.create_manual_drive(
+        db_session,
+        student_id=student.id,
+        company_name="VerifiedCorp",
+        job_role="SRE",
+        drive_date=datetime(2026, 12, 22, 9, 30, tzinfo=UTC),
+        registration_deadline=datetime(2026, 12, 20, 0, 0, tzinfo=UTC),
+        deadline_is_date_only=True,
+    )
+    db_session.commit()
+
+    # Simulate legacy naive timestamps + legacy_ambiguous metadata left by pre-M2.6 data
+    db_session.execute(
+        text(
+            "UPDATE placement_drives "
+            "SET drive_date = '2026-12-15 10:00:00', drive_date_kind = 'legacy_ambiguous', "
+            "drive_date_offset_minutes = NULL, "
+            "registration_deadline = '2026-12-10 18:00:00', deadline_kind = 'legacy_ambiguous', "
+            "deadline_offset_minutes = NULL "
+            "WHERE id = :did"
+        ),
+        {"did": drive.id},
+    )
+    db_session.commit()
+    db_session.expire_all()
+
+    loaded = DriveService.get_drive(db_session, student_id=student.id, drive_id=drive.id)
+    assert loaded.deadline_kind == "legacy_ambiguous"
+    assert loaded.drive_date_kind == "legacy_ambiguous"
+
+    # 1. Attempting to attach tzinfo=UTC without confirm_legacy_*=True is rejected
+    with pytest.raises(DriveServiceError, match="legacy_ambiguous"):
+        DriveService.update_drive_details(
+            db_session,
+            student_id=student.id,
+            drive_id=drive.id,
+            company_name=loaded.company_name,
+            job_role=loaded.job_role,
+            drive_date=datetime(2026, 12, 15, 10, 0, tzinfo=UTC),
+            registration_deadline=datetime(2026, 12, 10, 18, 0, tzinfo=UTC),
+            confirm_legacy_drive_date=False,
+            confirm_legacy_deadline=False,
+        )
+    db_session.expire_all()
+    unchanged = DriveService.get_drive(db_session, student_id=student.id, drive_id=drive.id)
+    assert unchanged.deadline_kind == "legacy_ambiguous"
+    assert unchanged.drive_date_kind == "legacy_ambiguous"
+    assert unchanged.registration_deadline.replace(tzinfo=None) == datetime(2026, 12, 10, 18, 0)
+
+    # 2. Saving other edits with confirmation absent preserves legacy timestamps & metadata
+    preserved = DriveService.update_drive_details(
+        db_session,
+        student_id=student.id,
+        drive_id=drive.id,
+        company_name="LegacyCorp Updated",
+        job_role=loaded.job_role,
+        package_details="18 LPA",
+        drive_date=unchanged.drive_date,
+        registration_deadline=unchanged.registration_deadline,
+        confirm_legacy_drive_date=False,
+        confirm_legacy_deadline=False,
+        review_status="verified",
+    )
+    assert preserved.company_name == "LegacyCorp Updated"
+    assert preserved.package_details == "18 LPA"
+    assert preserved.deadline_kind == "legacy_ambiguous"
+    assert preserved.drive_date_kind == "legacy_ambiguous"
+    assert preserved.deadline_offset_minutes is None
+    assert preserved.drive_date_offset_minutes is None
+    assert preserved.registration_deadline.replace(tzinfo=None) == datetime(2026, 12, 10, 18, 0)
+
+    # 3. Explicitly confirming timezone converts accurately without touching already-verified drives
+    confirmed = DriveService.update_drive_details(
+        db_session,
+        student_id=student.id,
+        drive_id=drive.id,
+        company_name=preserved.company_name,
+        job_role=preserved.job_role,
+        drive_date=preserved.drive_date,
+        registration_deadline=datetime(2026, 12, 10, 12, 30, tzinfo=UTC),
+        confirm_legacy_drive_date=False,
+        confirm_legacy_deadline=True,
+    )
+    assert confirmed.deadline_kind == "timed_utc"
+    assert confirmed.deadline_offset_minutes == 0
+    assert confirmed.registration_deadline.replace(tzinfo=None) == datetime(2026, 12, 10, 12, 30)
+    assert confirmed.drive_date_kind == "legacy_ambiguous"
+
+    v_check = DriveService.get_drive(db_session, student_id=student.id, drive_id=verified_drive.id)
+    assert v_check.drive_date_kind == "timed_utc"
+    assert v_check.deadline_kind == "date_only"
